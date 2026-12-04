@@ -202,8 +202,9 @@ class Worker:
                 loops.append(presence_loop(self))
                 if self.listen_notify:
                     loops.append(listen_loop(self))
-                if self.result_ttl:
-                    loops.append(cleanup_loop(self))
+                # Runs even without RESULT_TTL: WorkerRecord pruning must not
+                # depend on result retention being configured.
+                loops.append(cleanup_loop(self))
             await asyncio.gather(*loops)
         finally:
             await save_presence(self, stopped=True)
@@ -471,23 +472,31 @@ class Worker:
             # not a worker bug.
             await self._handle_failure(item, exc)
         else:
-            owns_claim = await self.backend.result_store.amark_successful(
-                item.id,
-                worker_id=self.worker_id,
-                attempt=item.attempt,
-                return_value=normalize_json(raw_return_value),
-            )
-            if not owns_claim:
-                logger.info(
-                    "worker %s no longer owns task %s attempt %s",
-                    self.worker_id,
+            try:
+                return_value = normalize_json(raw_return_value)
+            except BaseException as exc:
+                # A task may have succeeded but produced a result that can't
+                # be persisted. Record it as a normal failed attempt rather
+                # than leaving the row RUNNING until the reaper reclaims it.
+                await self._handle_failure(item, exc)
+            else:
+                owns_claim = await self.backend.result_store.amark_successful(
                     item.id,
-                    item.attempt,
+                    worker_id=self.worker_id,
+                    attempt=item.attempt,
+                    return_value=return_value,
                 )
-                return
-            await self.backend.broker.aack(
-                item.id, worker_id=self.worker_id, attempt=item.attempt
-            )
+                if not owns_claim:
+                    logger.info(
+                        "worker %s no longer owns task %s attempt %s",
+                        self.worker_id,
+                        item.id,
+                        item.attempt,
+                    )
+                    return
+                await self.backend.broker.aack(
+                    item.id, worker_id=self.worker_id, attempt=item.attempt
+                )
         finally:
             heartbeat_sender.cancel()
             with contextlib.suppress(asyncio.CancelledError):

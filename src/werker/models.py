@@ -2,6 +2,8 @@ import uuid
 
 from django.db import models
 
+from werker.db import PrimaryManager
+
 UNIQUE_ACTIVE_CONSTRAINT = "werker_unique_active"
 
 
@@ -73,11 +75,22 @@ class DBTaskResult(models.Model):
     #: NULL (not "") for other tasks, since the unique constraint ignores NULLs.
     unique_key = models.CharField(max_length=255, null=True, blank=True)  # noqa: DJ001
 
+    objects = PrimaryManager()
+
     class Meta:
+        base_manager_name = "objects"
         indexes = [
             models.Index(
                 fields=["status", "queue_name", "-priority", "run_after"],
                 name="werker_claim_idx",
+            ),
+            models.Index(
+                fields=["status", "finished_at"],
+                condition=models.Q(
+                    status__in=[TaskStatus.SUCCESSFUL, TaskStatus.FAILED],
+                    finished_at__isnull=False,
+                ),
+                name="werker_terminal_finished_idx",
             ),
         ]
         constraints = [
@@ -126,7 +139,10 @@ class PeriodicTask(models.Model):
     claimed_by = models.CharField(max_length=255, blank=True, default="")
     last_heartbeat_at = models.DateTimeField(null=True, blank=True)
 
+    objects = PrimaryManager()
+
     class Meta:
+        base_manager_name = "objects"
         indexes = [
             models.Index(fields=["enabled", "next_run_at"], name="werker_schedule_idx"),
         ]
@@ -147,6 +163,11 @@ class WorkerRecord(models.Model):
     last_seen_at = models.DateTimeField(db_index=True)
     stopped_at = models.DateTimeField(null=True, blank=True)
 
+    objects = PrimaryManager()
+
+    class Meta:
+        base_manager_name = "objects"
+
     def __str__(self) -> str:
         return self.worker_id
 
@@ -158,6 +179,11 @@ class RateLimitBucket(models.Model):
     key = models.CharField(max_length=255, primary_key=True)
     tokens = models.FloatField()
     updated_at = models.DateTimeField()
+
+    objects = PrimaryManager()
+
+    class Meta:
+        base_manager_name = "objects"
 
     def __str__(self) -> str:
         return self.key

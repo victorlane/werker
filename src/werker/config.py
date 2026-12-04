@@ -1,5 +1,6 @@
 """Validation for the numeric options that control worker behaviour."""
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -34,7 +35,7 @@ def validate_options(options: Any) -> None:
     """Reject invalid configured capacity, retry, and timing values early.
 
     Unknown keys intentionally remain supported for custom broker/result-store
-    implementations.  ``bool`` is excluded even though it is an ``int`` in
+    implementations. ``bool`` is excluded even though it is an ``int`` in
     Python: accepting ``True`` as a worker count is invariably a typo.
     """
     if options is None:
@@ -51,13 +52,21 @@ def validate_options(options: Any) -> None:
             continue
         if key in _POSITIVE_INTS | _NON_NEGATIVE_INTS:
             valid = isinstance(value, int) and not isinstance(value, bool)
-            valid_range = value >= (1 if key in _POSITIVE_INTS else 0)
+            valid_range = valid and value >= (1 if key in _POSITIVE_INTS else 0)
         elif key in _POSITIVE_NUMBERS | _NON_NEGATIVE_NUMBERS:
-            valid = isinstance(value, (int, float)) and not isinstance(value, bool)
-            valid_range = value > 0 if key in _POSITIVE_NUMBERS else value >= 0
+            valid = (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and (isinstance(value, int) or math.isfinite(value))
+            )
+            valid_range = valid and (
+                value > 0 if key in _POSITIVE_NUMBERS else value >= 0
+            )
         else:
             continue
         if not valid or not valid_range:
             positive_keys = _POSITIVE_INTS | _POSITIVE_NUMBERS
             comparison = "greater than zero" if key in positive_keys else "zero or greater"
-            raise ImproperlyConfigured(f"TASKS OPTIONS[{key!r}] must be {comparison}.")
+            raise ImproperlyConfigured(
+                f"TASKS OPTIONS[{key!r}] must be finite and {comparison}."
+            )

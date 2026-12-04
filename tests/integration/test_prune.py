@@ -20,6 +20,15 @@ def test_parse_duration_formats():
     assert parse_duration("5") == timedelta(hours=5)
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["-1d", "-5", timedelta(days=-1), float("nan"), float("inf"), float("-inf")],
+)
+def test_parse_duration_rejects_negative_and_non_finite(value):
+    with pytest.raises(ValueError):
+        parse_duration(value)
+
+
 def test_is_runserver_false_by_default(monkeypatch):
     monkeypatch.setattr("sys.argv", ["manage.py", "migrate"])
     assert _is_runserver() is False

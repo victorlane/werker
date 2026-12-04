@@ -7,6 +7,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Werker's ORM reads are pinned to the primary database so read replicas
+  cannot serve stale queue state.
+- `croniter` is constrained to `<7` because 7.x changes the meaning of
+  existing cron expressions.
 - `MAX_RETRIES` now counts retries, as documented: `MAX_RETRIES=n` allows
   `n + 1` attempts. Previously it allowed `n` attempts in total. The worker
   now uses the retry budget stored on each task row instead of the current
@@ -14,6 +18,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Python 3.12+ is required (Django 6 does not support 3.11).
 
 ### Fixed
+- A task returning a value that cannot be JSON-serialized now records a
+  failed attempt instead of staying RUNNING until the reaper reclaims it.
+- Worker records are pruned even when `RESULT_TTL` is not configured.
+- Cleanup's advisory lock is transaction-scoped, so it is safe through
+  PgBouncer in transaction mode and cannot leak onto another session.
+- Non-finite numeric options and negative retention periods are rejected.
 - `prune_task_results` raises `CommandError` (exit code 1) for a bad
   `--status`, and refuses READY and RUNNING.
 - A failing heartbeat query no longer stops the task's heartbeats, which
@@ -28,6 +38,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reclaims it.
 
 ### Added
+- Terminal-result retention index for faster `RESULT_TTL` and
+  `prune_task_results` cleanup.
 - `@retry` decorator: per-task retry budget, exception filter (`on=`) and
   backoff settings.
 - `RETRY_JITTER` option (default on) that randomises retry delays.

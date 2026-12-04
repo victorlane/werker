@@ -103,3 +103,45 @@ def test_default_config_never_deletes():
 def test_bad_result_ttl_is_rejected(ttl):
     with _options(RESULT_TTL=ttl), pytest.raises(ImproperlyConfigured):
         Worker()
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_worker_prunes_worker_records_without_result_ttl():
+    now = timezone.now()
+    await WorkerRecord.objects.acreate(
+        worker_id="stale",
+        hostname="old-host",
+        pid=1,
+        started_at=now - timedelta(days=10),
+        last_seen_at=now - timedelta(days=8),
+    )
+    with _options(POLL_INTERVAL=0.05, CLEANUP_INTERVAL=0.05):
+        worker = Worker()
+        run = asyncio.ensure_future(worker.run())
+        try:
+            for _ in range(100):
+                if not await WorkerRecord.objects.filter(worker_id="stale").aexists():
+                    break
+                await asyncio.sleep(0.05)
+            assert not await WorkerRecord.objects.filter(worker_id="stale").aexists()
+        finally:
+            worker.request_shutdown()
+            await asyncio.wait_for(run, timeout=10)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cleanup_lock_is_transaction_scoped():
+    """The lock must not outlive the cleanup transaction, so a PgBouncer
+    transaction-mode pool can't strand it on another server session."""
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory'")
+        before = cursor.fetchone()[0]
+
+    assert run_cleanup(parse_result_ttl({"SUCCESSFUL": "7d"})) == 0
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory'")
+        after = cursor.fetchone()[0]
+    assert after == before

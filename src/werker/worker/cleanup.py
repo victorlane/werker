@@ -1,5 +1,5 @@
-"""Automatic result cleanup (RESULT_TTL). Every worker runs this loop, but
-an advisory lock lets only one of them prune at a time."""
+"""Periodic housekeeping. Every worker runs this loop, but a transaction-
+scoped advisory lock lets only one of them prune at a time."""
 
 import asyncio
 import contextlib

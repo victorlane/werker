@@ -8,6 +8,7 @@ so it goes outside @task, and records the option in werker.registry:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -48,8 +49,15 @@ def retry(
     ):
         raise ImproperlyConfigured("retry(max_retries=...) must be zero or greater.")
     for name, value in (("backoff_base", backoff_base), ("backoff_max", backoff_max)):
-        if value is not None and (isinstance(value, bool) or value <= 0):
-            raise ImproperlyConfigured(f"retry({name}=...) must be greater than zero.")
+        if value is not None and (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ImproperlyConfigured(
+                f"retry({name}=...) must be finite and greater than zero."
+            )
     retry_on = (on,) if isinstance(on, type) else on
     if retry_on is not None and not all(
         isinstance(exc, type) and issubclass(exc, BaseException) for exc in retry_on
@@ -80,8 +88,13 @@ def timeout(seconds: float) -> TaskDecorator:
     killed: it is abandoned and keeps running until the function returns,
     so a retry can overlap with it. An at-most-once task is never retried
     after a timeout for that reason."""
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
-        raise ImproperlyConfigured("timeout(seconds=...) must be greater than zero.")
+    if (
+        isinstance(seconds, bool)
+        or not isinstance(seconds, (int, float))
+        or not math.isfinite(seconds)
+        or seconds <= 0
+    ):
+        raise ImproperlyConfigured("timeout(seconds=...) must be finite and greater than zero.")
 
     def decorate(task: Task[..., Any]) -> Task[..., Any]:
         registry.set_policy(task.module_path, timeout=float(seconds))
@@ -132,7 +145,7 @@ def parse_rate(rate: str) -> tuple[float, float]:
         raise ImproperlyConfigured(
             f"rate_limit(rate={rate!r}) must look like '10/s', '100/m' or '1000/h'."
         ) from None
-    if count <= 0:
+    if not math.isfinite(count) or count <= 0:
         raise ImproperlyConfigured("rate_limit(rate=...) must allow at least one run.")
     return count / seconds, count
 
@@ -151,8 +164,10 @@ def rate_limit(
     changes: dict[str, Any] = {}
     if rate is not None:
         per_second, default_burst = parse_rate(rate)
-        if burst is not None and (isinstance(burst, bool) or burst < 1):
-            raise ImproperlyConfigured("rate_limit(burst=...) must be at least 1.")
+        if burst is not None and (
+            isinstance(burst, bool) or not isinstance(burst, int) or burst < 1
+        ):
+            raise ImproperlyConfigured("rate_limit(burst=...) must be a positive integer.")
         changes["rate"] = per_second
         changes["rate_capacity"] = float(burst if burst is not None else default_burst)
     if concurrency is not None:

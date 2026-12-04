@@ -149,3 +149,22 @@ def test_bookkeeping_concurrency_is_configurable_and_defaults_sensibly():
 
     assert custom._executor._max_workers == 2
     assert default._executor._max_workers == DEFAULT_BOOKKEEPING_CONCURRENCY
+
+
+@pytest.mark.django_db(transaction=True)
+def test_werker_models_read_from_primary_under_read_write_split(monkeypatch):
+    from django.db import connections
+
+    from werker.models import DBTaskResult
+
+    replica = "replica"
+    connections.databases[replica] = {**connections.databases["default"]}
+    try:
+        monkeypatch.setattr(
+            "werker.db.router.db_for_read",
+            lambda model, **hints: replica if model is DBTaskResult else "default",
+        )
+        assert DBTaskResult.objects.all().db == "default"
+        assert DBTaskResult.objects.all().using(replica).db == replica
+    finally:
+        del connections.databases[replica]

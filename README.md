@@ -34,7 +34,7 @@ python manage.py migrate
 python manage.py taskworker
 ```
 
-The worker's database role needs normal read/write access to Werker's tables. Do not put secrets in task arguments, return values, or exception messages: they are persisted in PostgreSQL.
+The worker's database role needs normal read/write access to Werker's tables. Werker pins its ORM queries to the primary database, so do not route them to read replicas. Do not put secrets in task arguments, return values, or exception messages: they are persisted in PostgreSQL.
 
 ## Enqueue and inspect work
 
@@ -96,7 +96,7 @@ Enqueueing a task that is due now sends a Postgres `NOTIFY` inside the enqueue t
 
 Polling stays on as a safety net, at least every 5 seconds while listening: it picks up delayed tasks (`run_after`) and anything enqueued while the listener was reconnecting. If `psycopg` is missing or the `LISTEN` connection fails, the worker logs a warning and keeps polling at `POLL_INTERVAL`.
 
-`LISTEN` doesn't work through pgbouncer in transaction mode. Add a database alias with a direct connection and set `LISTEN_DATABASE` to it, or set `LISTEN_NOTIFY` to `False`.
+`LISTEN` doesn't work through pgbouncer in transaction mode. Add a database alias with a direct connection and set `LISTEN_DATABASE` to it, or set `LISTEN_NOTIFY` to `False`. Result cleanup uses a transaction-scoped advisory lock and works through transaction pooling.
 
 ### Health checks
 
@@ -123,7 +123,7 @@ livenessProbe:
 
 ### Worker `OPTIONS`
 
-Put options under `TASKS[alias]["OPTIONS"]`. All numeric options are validated when the backend/worker starts; positive values must be greater than zero, except the explicitly non-negative values below.
+Put options under `TASKS[alias]["OPTIONS"]`. All numeric options are validated when the backend/worker starts; positive values must be greater than zero, except the explicitly non-negative values below. Non-finite values (`NaN`, `Infinity`) and negative retention periods are rejected.
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
@@ -290,6 +290,8 @@ def nightly_report() -> None:
 
 `every` accepts a positive `timedelta` or a whole number of seconds. `cron` accepts a croniter-valid five-part expression. `timezone` must be an IANA zone name and defaults to `UTC`. `name` defaults to the task's module path and must be unique across schedules. Scheduled invocations use the task's queue and priority.
 
+Werker requires `croniter>=2,<7`. Croniter 7 changes the meaning of existing cron expressions, so upgrade it only after auditing stored expressions.
+
 After every deploy that adds, changes, or removes `@schedule` declarations:
 
 ```bash
@@ -329,7 +331,7 @@ Finished task rows are kept until you delete them. Set `RESULT_TTL` to let the w
 "OPTIONS": {"RESULT_TTL": {"SUCCESSFUL": "7d", "FAILED": "30d"}}
 ```
 
-Every `CLEANUP_INTERVAL`, one worker (a Postgres advisory lock makes sure it's only one) deletes SUCCESSFUL and FAILED rows whose `finished_at` is older than their TTL, in batches. Leave a status out to keep those rows. READY and RUNNING rows are never deleted. The same pass forgets worker records not seen for 7 days.
+Every `CLEANUP_INTERVAL`, one worker (a transaction-scoped Postgres advisory lock makes sure it's only one) deletes SUCCESSFUL and FAILED rows whose `finished_at` is older than their TTL, in batches. Leave a status out to keep those rows. READY and RUNNING rows are never deleted. The same pass forgets worker records not seen for 7 days, even when `RESULT_TTL` is not configured.
 
 To prune by hand or from your own scheduler instead, use the management command. READY and RUNNING rows are never deleted by it either:
 

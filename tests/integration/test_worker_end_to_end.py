@@ -69,3 +69,25 @@ async def test_failing_task_marked_failed_once_retries_exhausted():
 
     assert result.status == TaskResultStatus.FAILED
     assert result.attempts == 1
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_unserializable_return_value_fails_attempt_instead_of_sticking_running():
+    from example.demoapp.tasks import returns_unserializable
+
+    with override_settings(
+        TASKS={
+            "default": {
+                "BACKEND": "werker.backend.PostgresTaskBackend",
+                "OPTIONS": {"MAX_RETRIES": 0},
+            }
+        }
+    ):
+        result = await returns_unserializable.aenqueue()
+        await Worker(once=True).run()
+        await result.arefresh()
+
+    assert result.status == TaskResultStatus.FAILED
+    assert result.attempts == 1
+    assert result.finished_at is not None
+    assert "Unsupported type" in result.errors[0].traceback

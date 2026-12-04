@@ -102,3 +102,40 @@ def test_parse_rate():
     assert parse_rate("10/s") == (10, 10)
     assert parse_rate("120/m") == (2, 120)
     assert parse_rate("36 / h") == (0.01, 36)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"backoff_base": float("nan")},
+        {"backoff_max": float("inf")},
+        {"backoff_base": float("-inf")},
+    ],
+)
+def test_retry_rejects_non_finite_backoff(kwargs):
+    from werker.decorators import retry
+
+    with pytest.raises(ImproperlyConfigured, match="finite"):
+        retry(**kwargs)
+
+
+@pytest.mark.parametrize("seconds", [float("nan"), float("inf"), float("-inf")])
+def test_timeout_rejects_non_finite_seconds(seconds):
+    from werker.decorators import timeout
+
+    with pytest.raises(ImproperlyConfigured, match="finite"):
+        timeout(seconds)
+
+
+@pytest.mark.parametrize("rate", ["nan/s", "inf/m", "-inf/h"])
+def test_parse_rate_rejects_non_finite_counts(rate):
+    from werker.decorators import parse_rate
+
+    with pytest.raises(ImproperlyConfigured, match="at least one"):
+        parse_rate(rate)
+
+
+def test_parse_rate_still_accepts_valid_rate():
+    from werker.decorators import parse_rate
+
+    assert parse_rate("1/s") == (1.0, 1.0)

@@ -29,3 +29,8 @@ def always_fails() -> None:
 @task
 def say_hello_scheduled() -> str:
     return "hello, scheduled"
+
+
+@task
+def returns_unserializable() -> object:
+    return object()

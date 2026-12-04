@@ -1,11 +1,12 @@
 """Housekeeping shared by `prune_task_results` and the worker's automatic
 cleanup (the RESULT_TTL option)."""
 
+import math
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-from django.db import connections, router
+from django.db import connections, router, transaction
 from django.utils import timezone
 
 from werker.models import DBTaskResult, TaskStatus, WorkerRecord
@@ -19,16 +20,27 @@ _CLEANUP_LOCK = "werker:cleanup"
 
 def parse_duration(value: str | int | float | timedelta) -> timedelta:
     """Parses e.g. '30d', '12h', '90m', '60s', or a bare number of hours.
-    A timedelta is returned unchanged."""
+    A timedelta is returned unchanged.
+
+    Raises:
+        ValueError: If the duration is negative or not finite.
+    """
     if isinstance(value, timedelta):
-        return value
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return timedelta(hours=value)
-    text = str(value).strip().lower()
-    units = {"d": "days", "h": "hours", "m": "minutes", "s": "seconds"}
-    if text and text[-1] in units:
-        return timedelta(**{units[text[-1]]: int(text[:-1])})
-    return timedelta(hours=int(text))
+        duration = value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        if not math.isfinite(value):
+            raise ValueError(f"Duration must be finite, got {value!r}.")
+        duration = timedelta(hours=value)
+    else:
+        text = str(value).strip().lower()
+        units = {"d": "days", "h": "hours", "m": "minutes", "s": "seconds"}
+        if text and text[-1] in units:
+            duration = timedelta(**{units[text[-1]]: int(text[:-1])})
+        else:
+            duration = timedelta(hours=int(text))
+    if duration < timedelta(0):
+        raise ValueError(f"Duration must not be negative, got {value!r}.")
+    return duration
 
 
 def terminal_statuses(statuses: Iterable[str]) -> tuple[str, ...]:
@@ -78,23 +90,25 @@ def run_cleanup(
 ) -> int | None:
     """One cleanup pass: prunes results per their TTL and forgets old
     worker records. Only one process runs it at a time, cluster-wide;
-    returns None if another one holds the lock."""
-    # A session lock, not a transaction one, so each delete batch commits
-    # on its own instead of holding every deleted row until the end.
-    with connections[router.db_for_write(DBTaskResult)].cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_lock(hashtext(%s))", [_CLEANUP_LOCK])
-        (locked,) = cursor.fetchone()
+    returns None if another one holds the lock.
+
+    The advisory lock is transaction-scoped and the whole pass runs in one
+    transaction, so it works through PgBouncer in transaction mode: no
+    session-level lock can leak onto an unrelated pooled session.
+    """
+    alias = router.db_for_write(DBTaskResult)
+    with transaction.atomic(using=alias):
+        with connections[alias].cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s))", [_CLEANUP_LOCK])
+            (locked,) = cursor.fetchone()
         if not locked:
             return None
-        try:
-            now = timezone.now()
-            deleted = sum(
-                prune_results(now - age, [status], batch_size=batch_size)
-                for status, age in ttl.items()
-            )
-            WorkerRecord.objects.filter(
-                last_seen_at__lt=now - WORKER_RECORD_RETENTION
-            ).delete()
-            return deleted
-        finally:
-            cursor.execute("SELECT pg_advisory_unlock(hashtext(%s))", [_CLEANUP_LOCK])
+        now = timezone.now()
+        deleted = sum(
+            prune_results(now - age, [status], batch_size=batch_size)
+            for status, age in ttl.items()
+        )
+        WorkerRecord.objects.filter(
+            last_seen_at__lt=now - WORKER_RECORD_RETENTION
+        ).delete()
+        return deleted
