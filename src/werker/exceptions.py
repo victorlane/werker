@@ -8,4 +8,13 @@ class TaskCancelled(Exception):
 
 
 class TaskTimeout(Exception):
-    """A task ran longer than its @timeout or the TASK_TIMEOUT option."""
+    """A task exceeded its timeout.
+
+    Args:
+        message: Description of the expired timeout.
+        still_running: Whether a synchronous task may still be executing.
+    """
+
+    def __init__(self, message: str, *, still_running: bool = False) -> None:
+        super().__init__(message)
+        self.still_running = still_running

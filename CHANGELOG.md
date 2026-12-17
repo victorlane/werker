@@ -7,6 +7,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- New tasks default to at-most-once delivery. Failed and stale attempts are
+  terminal unless a task opts into at-least-once delivery with
+  `@at_least_once` or `@retry`. Existing queued rows retain their stored mode.
+- A timed-out synchronous task is not retried while its thread may still run.
 - Werker's ORM reads are pinned to the primary database so read replicas
   cannot serve stale queue state.
 - `croniter` is constrained to `<7` because 7.x changes the meaning of

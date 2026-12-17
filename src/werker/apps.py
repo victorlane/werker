@@ -9,7 +9,7 @@ class WerkerConfig(AppConfig):
 
     def ready(self) -> None:
         # Import `<app>.tasks` for every installed app so @task/@schedule/
-        # @at_most_once decorators register at startup, even when nothing
+        # delivery decorators register at startup, even when nothing
         # else imports those modules. Called once the app registry is ready.
         from werker.schedules.discovery import discover_task_modules
 

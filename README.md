@@ -131,7 +131,7 @@ Put options under `TASKS[alias]["OPTIONS"]`. All numeric options are validated w
 | `MAX_ASYNC_CONCURRENCY` | `200` | Maximum native `async def` task executions. |
 | `CLAIM_BATCH_SIZE` | `10` | Maximum rows claimed in one queue, reaper, or scheduler operation. |
 | `POLL_INTERVAL` | `1.0` seconds | Delay before polling for more ready work. |
-| `MAX_RETRIES` | `3` | Retry budget written to each newly enqueued task. See retry semantics below. `0` disables retries. |
+| `MAX_RETRIES` | `3` | Retry budget written to each newly enqueued task. It applies only to tasks opted into at-least-once delivery. `0` disables retries. |
 | `RETRY_BACKOFF_BASE` | `2.0` seconds | Exponential retry base: an attempt numbered `n` waits `base ** n`. |
 | `RETRY_BACKOFF_MAX` | `300` seconds | Maximum failure retry delay. |
 | `LISTEN_NOTIFY` | `True` | Wake idle workers with Postgres `LISTEN/NOTIFY` as soon as a task is enqueued. See [Instant pickup](#instant-pickup-with-listennotify). |
@@ -165,9 +165,19 @@ TASKS = {"default": {"BACKEND": "werker.backend.PostgresTaskBackend", "OPTIONS":
 
 ## Retries and delivery guarantees
 
-An exception from a task is recorded (including its traceback). While retry budget remains, the task becomes READY again with an exponential delay; after the budget is exhausted, it is FAILED. A worker that crashes or is unable to finish before its heartbeat becomes stale is handled by the reaper similarly.
+An exception from a task is recorded (including its traceback). By default the task becomes FAILED after one attempt. A stale claim is also failed rather than restarted, so work may be lost after a worker crash. This is **at-most-once** delivery: the same queued task is not automatically executed again. Werker does **not** provide exactly-once execution.
 
-`MAX_RETRIES=n` allows `n` retries, so `n + 1` attempts in total. The budget is stored on each task when it is enqueued, so changing the setting later doesn't affect tasks already in the queue.
+Opt into **at-least-once** delivery for tasks whose side effects are idempotent. Failed or stale attempts can then run again. A failure is retried with exponential backoff while retry budget remains. `MAX_RETRIES=n` allows `n` retries, so `n + 1` attempts in total. The budget and delivery mode are stored on each task when it is enqueued, so changing settings or decorators later does not affect tasks already in the queue.
+
+```python
+from django.tasks import task
+from werker.decorators import at_least_once
+
+@at_least_once
+@task
+def rebuild_search_index(section: str) -> None:
+    ...
+```
 
 Override the retry options for a single task with `@retry`, outside `@task`. `on` limits retries to the listed exception types; any other exception fails the task immediately:
 
@@ -182,11 +192,9 @@ def send_invoice(invoice_id: int) -> None:
     ...
 ```
 
-Arguments you leave out fall back to the backend `OPTIONS`.
+`@retry` also opts a task into at-least-once delivery unless `@at_most_once` was explicitly applied. Arguments you leave out fall back to the backend `OPTIONS`. For external side effects, use durable idempotency keys, unique constraints, transactional outboxes, or provider-side deduplication.
 
-The default is **at-least-once** delivery. A stale task with retries remaining may execute again, so task functions must be idempotent: use durable idempotency keys, unique constraints, transactional outboxes, or provider-side deduplication for externally visible effects. Werker does **not** provide exactly-once execution.
-
-For an operation where avoiding duplicates is more important than eventual execution, opt into **at-most-once** delivery:
+To make the at-most-once mode explicit, or to override a stacked `@retry` decorator, apply `@at_most_once`:
 
 ```python
 from django.tasks import task
@@ -198,7 +206,7 @@ def charge_customer(payment_id: str) -> None:
     ...
 ```
 
-An at-most-once task with a stale claim is failed rather than reclaimed. It can therefore be lost on a worker crash. The decorator must be outside `@task`.
+The decorators must be outside `@task`. Existing queued rows keep their stored delivery mode when upgrading; review or drain old at-least-once rows before relying on the new default.
 
 ## Duplicate prevention
 
@@ -252,7 +260,7 @@ def send_sms(message_id: int) -> None:
 
 ## Timeouts
 
-Set a time limit for one task with `@timeout`, or for all tasks with the `TASK_TIMEOUT` option. An attempt that runs longer fails with `werker.exceptions.TaskTimeout` and is retried like any other failure:
+Set a time limit for one task with `@timeout`, or for all tasks with the `TASK_TIMEOUT` option. An attempt that runs longer fails with `werker.exceptions.TaskTimeout`. Timed-out async attempts can retry according to the retry policy; timed-out sync attempts fail permanently because their threads may still be running:
 
 ```python
 from django.tasks import task
@@ -264,8 +272,8 @@ def render_report(report_id: int) -> None:
     ...
 ```
 
-- **Async tasks** are cancelled cleanly at the deadline.
-- **Sync tasks** run in a thread, and Python can't kill a thread. The attempt is recorded as failed, but the thread keeps running until the function returns. It keeps its worker slot until then, so the worker claims less new work. A retry can overlap with the abandoned thread, so sync tasks with a timeout must be idempotent.
+- **Async tasks** are cancelled cleanly at the deadline. They retry only when opted into at-least-once delivery.
+- **Sync tasks** run in a thread, and Python can't kill a thread. The attempt is recorded as failed and is not retried, but the thread keeps running until the function returns. It keeps its worker slot until then, so the worker claims less new work. Sync tasks still need idempotent side effects if stale claims can be retried after a worker crash.
 - **At-most-once tasks** are never retried after a timeout, because the first attempt may still be running.
 
 ## Periodic schedules

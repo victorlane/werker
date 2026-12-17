@@ -31,6 +31,22 @@ def _stale_running_row(**overrides) -> DBTaskResult:
 
 
 @pytest.mark.django_db(transaction=True)
+def test_default_stale_claim_fails_without_replay():
+    row = _stale_running_row()
+
+    reclaimed = PostgresBroker(options=None).reclaim_stale(
+        stale_before=timezone.now() - timedelta(minutes=5),
+        limit=10,
+        retry_delay=lambda path, attempt: 1.0,
+    )
+
+    row.refresh_from_db()
+    assert [item.action for item in reclaimed] == ["failed"]
+    assert row.status == TaskStatus.FAILED
+    assert row.attempts == 1
+
+
+@pytest.mark.django_db(transaction=True)
 def test_at_least_once_with_retries_remaining_is_retried():
     row = _stale_running_row(
         delivery_guarantee=DeliveryGuarantee.AT_LEAST_ONCE, attempts=1, max_retries=3

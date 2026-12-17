@@ -63,4 +63,4 @@ def mark_at_most_once(task_path: str) -> None:
 
 
 def delivery_guarantee_for(task_path: str) -> DeliveryGuarantee:
-    return policy_for(task_path).delivery or DeliveryGuarantee.AT_LEAST_ONCE
+    return policy_for(task_path).delivery or DeliveryGuarantee.AT_MOST_ONCE

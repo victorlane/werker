@@ -10,7 +10,8 @@ from django.tasks.base import TaskResultStatus
 from django.test import override_settings
 from django.utils import timezone
 
-from example.demoapp.tasks import always_fails, say_hello
+from example.demoapp.tasks import say_hello
+from werker.decorators import at_least_once
 from werker.models import DBTaskResult, TaskStatus
 from werker.worker.core import Worker
 from werker.worker.reaper import reaper_loop
@@ -19,6 +20,12 @@ from werker.worker.reaper import reaper_loop
 @task
 def exits() -> None:
     raise SystemExit(3)
+
+
+@at_least_once
+@task
+def fails_with_default_retry_budget() -> None:
+    raise ValueError("retry this task")
 
 
 def _backend_options(**options):
@@ -102,7 +109,7 @@ async def test_system_exit_from_task_is_a_failed_attempt():
 @pytest.mark.django_db(transaction=True)
 async def test_max_retries_counts_retries_not_attempts():
     with _backend_options(MAX_RETRIES=1):
-        result = await always_fails.aenqueue()
+        result = await fails_with_default_retry_budget.aenqueue()
 
     # The retry budget is stored on the row, so a later settings change
     # must not alter it.

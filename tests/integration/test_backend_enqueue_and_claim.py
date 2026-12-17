@@ -45,12 +45,12 @@ def test_enqueue_claim_execute_refresh_round_trip():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_default_delivery_guarantee_is_at_least_once():
+def test_default_delivery_guarantee_is_at_most_once():
     result = say_hello.enqueue("victor")
     from werker.models import DBTaskResult
 
     row = DBTaskResult.objects.get(id=result.id)
-    assert row.delivery_guarantee == DeliveryGuarantee.AT_LEAST_ONCE
+    assert row.delivery_guarantee == DeliveryGuarantee.AT_MOST_ONCE
 
 
 @pytest.mark.django_db(transaction=True)

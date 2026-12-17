@@ -34,7 +34,7 @@ async def test_sync_and_async_tasks_execute_and_succeed():
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_failing_task_retries_with_backoff_by_default():
+async def test_failing_task_is_not_retried_by_default():
     result = await always_fails.aenqueue()
 
     worker = Worker(once=True)
@@ -42,9 +42,7 @@ async def test_failing_task_retries_with_backoff_by_default():
 
     await result.arefresh()
 
-    # One attempt made, default MAX_RETRIES=3, so still eligible for retry:
-    # back to READY with a future run_after, not terminally FAILED yet.
-    assert result.status == TaskResultStatus.READY
+    assert result.status == TaskResultStatus.FAILED
     assert result.attempts == 1
     assert len(result.errors) == 1
     assert result.errors[0].exception_class is ValueError

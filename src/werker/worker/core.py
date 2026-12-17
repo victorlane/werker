@@ -557,7 +557,9 @@ class Worker:
         # Retrieve the eventual outcome so asyncio doesn't log it as unhandled.
         future.add_done_callback(lambda f: f.cancelled() or f.exception())
         thread_future.add_done_callback(lambda _: self._call_in_loop(loop, self._release_abandoned))
-        raise TaskTimeout(f"{item.task_path} exceeded {task_timeout}s")
+        raise TaskTimeout(
+            f"{item.task_path} exceeded {task_timeout}s", still_running=True
+        )
 
     def _release_abandoned(self) -> None:
         self._abandoned -= 1
@@ -598,17 +600,15 @@ class Worker:
             "traceback": "".join(traceback.format_exception(exc)),
         }
         policy = registry.policy_for(item.task_path)
-        will_retry = retries_remaining(item.attempt, item.max_retries)
+        will_retry = (
+            item.delivery_guarantee == DeliveryGuarantee.AT_LEAST_ONCE
+            and retries_remaining(item.attempt, item.max_retries)
+        )
         if policy.retry_on is not None and not isinstance(exc, policy.retry_on):
             will_retry = False
         if item.id in self._cancel_requested:
             will_retry = False
-        if (
-            isinstance(exc, TaskTimeout)
-            and registry.delivery_guarantee_for(item.task_path)
-            == DeliveryGuarantee.AT_MOST_ONCE
-        ):
-            # An abandoned sync thread may still be running it.
+        if isinstance(exc, TaskTimeout) and exc.still_running:
             will_retry = False
         owns_claim = await self.backend.result_store.amark_failed(
             item.id,

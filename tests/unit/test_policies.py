@@ -4,10 +4,17 @@ import random
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
+from django.tasks import task
 
 from werker import registry
+from werker.decorators import at_least_once
 from werker.models import DeliveryGuarantee
 from werker.retry import backoff_delay
+
+
+@task
+def policy_replayable_task() -> None:
+    return None
 
 
 def test_stacked_decorators_merge_into_one_policy():
@@ -24,7 +31,16 @@ def test_stacked_decorators_merge_into_one_policy():
 def test_unknown_task_gets_the_default_policy():
     policy = registry.policy_for("tests.unit.test_policies.nothing")
     assert policy.max_retries is None
-    assert registry.delivery_guarantee_for("x") == DeliveryGuarantee.AT_LEAST_ONCE
+    assert registry.delivery_guarantee_for("x") == DeliveryGuarantee.AT_MOST_ONCE
+
+
+def test_at_least_once_opts_task_into_replay():
+    decorated = at_least_once(policy_replayable_task)
+
+    assert decorated is policy_replayable_task
+    assert registry.delivery_guarantee_for(decorated.module_path) == (
+        DeliveryGuarantee.AT_LEAST_ONCE
+    )
 
 
 @pytest.mark.parametrize(

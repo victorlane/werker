@@ -124,7 +124,12 @@ class PostgresBroker(Broker):
                 attempts=F("attempts") + 1,
             )
         rows = DBTaskResult.objects.filter(id__in=ids).values(
-            "id", "queue_name", "task_path", "attempts", "max_retries"
+            "id",
+            "queue_name",
+            "task_path",
+            "attempts",
+            "max_retries",
+            "delivery_guarantee",
         )
         batch.extend(
             ClaimedItem(
@@ -133,6 +138,7 @@ class PostgresBroker(Broker):
                 task_path=row["task_path"],
                 attempt=row["attempts"],
                 max_retries=row["max_retries"],
+                delivery_guarantee=DeliveryGuarantee(row["delivery_guarantee"]),
             )
             for row in rows
         )

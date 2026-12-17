@@ -22,9 +22,9 @@ class ScheduleKind(models.TextChoices):
 
 
 class DeliveryGuarantee(models.TextChoices):
-    """AT_LEAST_ONCE (default) retries a stale claim; task functions must be
-    idempotent. AT_MOST_ONCE (opt-in via @werker.at_most_once) never retries,
-    so it can lose a task instead of duplicating it. Neither is exactly-once."""
+    """AT_MOST_ONCE (default) never retries a task attempt. AT_LEAST_ONCE
+    retries failed and stale attempts, so task functions must be idempotent.
+    Neither is exactly-once."""
 
     AT_LEAST_ONCE = "AT_LEAST_ONCE", "At least once"
     AT_MOST_ONCE = "AT_MOST_ONCE", "At most once"
@@ -58,7 +58,7 @@ class DBTaskResult(models.Model):
     delivery_guarantee = models.CharField(
         max_length=20,
         choices=DeliveryGuarantee.choices,
-        default=DeliveryGuarantee.AT_LEAST_ONCE,
+        default=DeliveryGuarantee.AT_MOST_ONCE,
     )
 
     errors = models.JSONField(default=list, blank=True)

@@ -30,6 +30,7 @@ from werker.concurrency import (
     run_with_connection_cleanup,
 )
 from werker.config import validate_options
+from werker.models import DeliveryGuarantee
 from werker.registry import TaskPolicy
 
 _P = ParamSpec("_P")
@@ -64,6 +65,7 @@ class ClaimedItem:
     #: Retry budget stored on the row at enqueue time, so a settings change
     #: doesn't alter tasks already in the queue.
     max_retries: int
+    delivery_guarantee: DeliveryGuarantee
 
 
 class ClaimBatch(list[ClaimedItem]):

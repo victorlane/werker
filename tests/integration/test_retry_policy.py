@@ -8,8 +8,8 @@ from django.tasks import task
 from django.tasks.base import TaskResultStatus
 from django.utils import timezone
 
-from werker.decorators import retry
-from werker.models import DBTaskResult
+from werker.decorators import at_most_once, retry
+from werker.models import DBTaskResult, DeliveryGuarantee
 from werker.worker.core import Worker
 
 
@@ -29,11 +29,30 @@ def broken_permanently() -> None:
     raise KeyError("bug")
 
 
+@at_most_once
+@retry(max_retries=5)
+@task
+def non_repeatable_failure() -> None:
+    raise Transient("do not retry")
+
+
 @pytest.mark.django_db(transaction=True)
 async def test_per_task_max_retries_is_stored_on_the_row():
     result = await flaky_transient.aenqueue()
     row = await DBTaskResult.objects.aget(id=result.id)
     assert row.max_retries == 5
+    assert row.delivery_guarantee == DeliveryGuarantee.AT_LEAST_ONCE
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_explicit_at_most_once_prevents_exception_retry():
+    result = await non_repeatable_failure.aenqueue()
+
+    await asyncio.wait_for(Worker(once=True).run(), timeout=10)
+
+    await result.arefresh()
+    assert result.status == TaskResultStatus.FAILED
+    assert result.attempts == 1
 
 
 @pytest.mark.django_db(transaction=True)

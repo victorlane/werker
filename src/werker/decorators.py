@@ -16,20 +16,41 @@ from django.core.exceptions import ImproperlyConfigured
 from django.tasks.base import Task
 
 from werker import registry
+from werker.models import DeliveryGuarantee
 
 type TaskDecorator = Callable[[Task[..., Any]], Task[..., Any]]
 
 
 def at_most_once(task: Task[..., Any]) -> Task[..., Any]:
-    """Opt a @task into AT_MOST_ONCE delivery: the reaper never retries a
-    stale claim for this task. See werker.models.DeliveryGuarantee.
+    """Keep a @task at AT_MOST_ONCE delivery even when combined with @retry.
+
+    Failed and stale attempts are terminal. See werker.models.DeliveryGuarantee.
 
     Usage:
         @at_most_once
         @task
         def charge_customer(...): ...
+
+    Args:
+        task: A Django task decorated with @task.
+
+    Returns:
+        The task with at-most-once delivery configured.
     """
     registry.mark_at_most_once(task.module_path)
+    return task
+
+
+def at_least_once(task: Task[..., Any]) -> Task[..., Any]:
+    """Allow failed or stale attempts to retry within the task's retry budget.
+
+    Args:
+        task: A Django task decorated with @task.
+
+    Returns:
+        The task with at-least-once delivery configured.
+    """
+    registry.set_policy(task.module_path, delivery=DeliveryGuarantee.AT_LEAST_ONCE)
     return task
 
 
@@ -43,7 +64,8 @@ def retry(
 ) -> TaskDecorator:
     """Overrides the backend's retry options for one task. `on` limits
     retries to these exception types; anything else fails immediately.
-    Unset arguments fall back to the backend's OPTIONS."""
+    Also opts the task into at-least-once delivery unless @at_most_once was
+    applied explicitly. Unset arguments fall back to the backend's OPTIONS."""
     if max_retries is not None and (
         not isinstance(max_retries, int) or isinstance(max_retries, bool) or max_retries < 0
     ):
@@ -75,6 +97,10 @@ def retry(
         registry.set_policy(
             task.module_path, **{k: v for k, v in changes.items() if v is not None}
         )
+        if registry.policy_for(task.module_path).delivery is None:
+            registry.set_policy(
+                task.module_path, delivery=DeliveryGuarantee.AT_LEAST_ONCE
+            )
         return task
 
     return decorate
@@ -85,9 +111,9 @@ def timeout(seconds: float) -> TaskDecorator:
     the retry policy. Overrides the backend's TASK_TIMEOUT option.
 
     An async task is cancelled cleanly. A sync task's thread can't be
-    killed: it is abandoned and keeps running until the function returns,
-    so a retry can overlap with it. An at-most-once task is never retried
-    after a timeout for that reason."""
+    killed: it is abandoned and keeps running until the function returns.
+    A timed-out sync attempt fails permanently to avoid overlapping retries.
+    An at-most-once task is never retried after a timeout."""
     if (
         isinstance(seconds, bool)
         or not isinstance(seconds, (int, float))

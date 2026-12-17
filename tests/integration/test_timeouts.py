@@ -29,6 +29,13 @@ def slow_sync() -> None:
     release_sync.wait(10)
 
 
+@retry(max_retries=2)
+@timeout(0.2)
+@task
+def slow_sync_with_retries() -> None:
+    release_sync.wait(10)
+
+
 @at_most_once
 @timeout(0.2)
 @task
@@ -69,6 +76,21 @@ async def test_sync_task_past_timeout_is_failed_and_its_thread_abandoned():
     assert worker._abandoned == 1
     assert worker._available_capacity() == capacity - 1
     release_sync.set()
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_timed_out_sync_task_does_not_retry_while_thread_runs() -> None:
+    release_sync.clear()
+    result = await slow_sync_with_retries.aenqueue()
+    try:
+        await asyncio.wait_for(Worker(once=True).run(), timeout=10)
+
+        await result.arefresh()
+        assert result.status == TaskResultStatus.FAILED
+        assert result.attempts == 1
+        assert result.errors[0].exception_class_path == "werker.exceptions.TaskTimeout"
+    finally:
+        release_sync.set()
 
 
 @pytest.mark.django_db(transaction=True)

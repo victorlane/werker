@@ -21,7 +21,7 @@ class DBResultStore(ResultStore):
         run_after: datetime,
         enqueued_at: datetime,
         max_retries: int,
-        delivery_guarantee: DeliveryGuarantee = DeliveryGuarantee.AT_LEAST_ONCE,
+        delivery_guarantee: DeliveryGuarantee = DeliveryGuarantee.AT_MOST_ONCE,
         unique_key: str | None = None,
     ) -> None:
         DBTaskResult.objects.create(
